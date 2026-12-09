@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-html
+  namespace: mini-nortelog
+  labels:
+    app: web
+    part-of: mini-nortelog
+data:
+  index.html: |
+    <!doctype html>
+    <html lang="es">
+    <head>
+      <meta charset="utf-8">
+      <title>NorteLog</title>
+    </head>
+    <body>
+      <h1>NorteLog</h1>
+      <p>Logística y transporte en el norte.</p>
+      <p>Autor: Raúl Yagüe Hidalgo</p>
+      <p>Fecha: 9 de diciembre de 2026</p>
+    </body>
+    </html>
