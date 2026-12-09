@@ -1,0 +1,16 @@
+# Secretos: nunca en Git
+.env
+*.env
+!.env.example
+
+# Credenciales de clúster
+kubeconfig
+kubeconfig*
+*.kubeconfig
+.kube/
+
+# Editor / SO
+.vscode/
+.idea/
+*.swp
+.DS_Store
