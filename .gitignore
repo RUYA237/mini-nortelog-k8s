@@ -1,0 +1,8 @@
+# Credenciales reales (solo se sube .env.example)
+.env
+.env.*
+!.env.example
+
+# kubeconfig: el que genera k3d lleva credenciales de administrador
+*kubeconfig*
+.kube/
