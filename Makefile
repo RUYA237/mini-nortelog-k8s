@@ -23,7 +23,7 @@ deploy:
 	@for d in web envios postgres adminer; do kubectl -n $(NS) rollout status deploy/$$d --timeout=180s || exit 1; done
 
 test:
-	@for h in web envios adminer; do code=$$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $$h.nortelog.localhost" http://localhost:8080); echo "$$h -> $$code"; [ "$$code" = "200" ] || exit 1; done
+	@for h in web envios adminer; do ok=0; for i in $$(seq 1 30); do code=$$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $$h.nortelog.localhost" http://localhost:8080); [ "$$code" = "200" ] && ok=1 && break; sleep 2; done; echo "$$h -> $$code"; [ "$$ok" = "1" ] || exit 1; done
 
 images:
 	@tmp=$$(mktemp --suffix=.tar); for i in $(IMAGES); do docker pull --platform $(PLATFORM) $$i && docker save --platform $(PLATFORM) $$i -o $$tmp && k3d image import $$tmp -c $(CLUSTER) || { rm -f $$tmp; exit 1; }; done; rm -f $$tmp
