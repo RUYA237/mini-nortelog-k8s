@@ -129,7 +129,7 @@ Las siete están en [docs/pruebas.md](docs/pruebas.md), con los comandos y las s
 - En la prueba 5 hubo fallos esporádicos en envíos cuya causa no he determinado, y no medí cuánto duró la caída del DNS interno.
 - `make test` solo comprueba el código HTTP 200, no el contenido de las páginas. La página web desplegada muestra empresa y autor, pero no la fecha que pedía el enunciado.
 - El Secret se crea desde `.env`: Kubernetes lo guarda en base64, no cifrado.
-- El pipeline de GitHub Actions está escrito y sus validaciones pasan en local, pero el despliegue en CI solo se verá en verde tras subir el repositorio.
+- El CI despliega el clúster desde cero en GitHub Actions, pero depende de Docker Hub y de los tiempos del ejecutor: de 6 ejecuciones que llegaron a desplegar, 2 fallaron de forma intermitente (una por `make test` con código 000 y otra por Pods en `ImagePullBackOff`) y pasaron al corregir los reintentos o relanzar. No he confirmado la causa de la descarga fallida.
 
 ## 9. Lo que he aprendido
 
