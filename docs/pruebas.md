@@ -296,3 +296,246 @@ Kubernetes no reequilibra los Pods cuando el nodo vuelve: los Pods que se movier
 Mejoras propuestas (no implementadas). Subir CoreDNS a 2 réplicas, repartir las réplicas de web y Envíos entre nodos con `topologySpreadConstraints` y reducir la tolerancia de 300 s si se quiere una recuperación más rápida.
 
 Resultado. Implementado y comprobado. Con un nodo caído, los servicios que no dependían de él siguieron sin interrupción y los que sí (un Pod de Envíos y CoreDNS) se recuperaron solos en unos 5 minutos. Quedan dos puntos abiertos que no he resuelto: la duración real de la caída del DNS y la causa de los fallos esporádicos de Envíos.
+
+## Prueba 6: persistencia en tres niveles
+
+Objetivo. Crear una tabla `envios` con 3 filas en PostgreSQL y comprobar si los datos sobreviven a tres situaciones: (a) borrar el Pod de PostgreSQL, (b) `make stop` y `make start`, y (c) `make destroy` seguido de la reconstrucción del clúster. Además, explicar dónde guarda realmente los datos `local-path` cuando los nodos son contenedores de Docker.
+
+Preparación. Creo la tabla y las 3 filas con `psql` dentro del Pod de PostgreSQL y miro dónde está el volumen.
+
+```
+== CREO LA TABLA ENVIOS Y 3 FILAS ==
+CREATE TABLE
+INSERT 0 3
+== CONTENIDO DE LA TABLA ==
+ id |  origen  |  destino  |  estado   
+----+----------+-----------+-----------
+  1 | Bilbao   | Madrid    | en ruta
+  2 | Valencia | Sevilla   | entregado
+  3 | Vigo     | Barcelona | pendiente
+(3 rows)
+
+         data_directory          
+---------------------------------
+ /var/lib/postgresql/data/pgdata
+(1 row)
+
+```
+
+Después busco la ruta real del volumen. Mi primer intento consultó el campo `hostPath` y salió vacío, porque el PV que crea `local-path` es de tipo `local`, así que consulté el campo correcto.
+
+```
+== CAMPOS DE RUTA DEL PV ==
+27:    local:
+28:      path: /var/lib/rancher/k3s/storage/pvc-1c6adecf-7d3e-4d95-b0b4-87dedf748d75_mini-nortelog_postgres-data
+== RUTA: /var/lib/rancher/k3s/storage/pvc-1c6adecf-7d3e-4d95-b0b4-87dedf748d75_mini-nortelog_postgres-data ==
+== CONTENIDO DENTRO DEL NODO server-0 ==
+total 0
+drwxrwxrwx 1 root root  12 Dec 16 08:20 .
+drwx------ 1 root root 136 Dec 16 08:19 ..
+drwx------ 1   70 root 512 Dec 16 08:20 pgdata
+46M	/var/lib/rancher/k3s/storage/pvc-1c6adecf-7d3e-4d95-b0b4-87dedf748d75_mini-nortelog_postgres-data
+== FICHEROS DE POSTGRES (primeros) ==
+PG_VERSION
+base
+global
+pg_commit_ts
+pg_dynshmem
+pg_hba.conf
+pg_ident.conf
+pg_logical
+== VOLUMEN DE DOCKER QUE GUARDA /var/lib/rancher/k3s ==
+volume c980cfb086f0c38f8271cc9ddca5383f923ba18f91d4ea1a8d541c03a14b77b8
+== VOLÚMENES DE DOCKER AHORA ==
+26
+```
+
+Dónde están realmente los datos. Al crear el PVC, el provisionador de `local-path` elige un nodo (aquí `server-0`, anotación `local.path.provisioner/selected-node`) y crea en él la carpeta `/var/lib/rancher/k3s/storage/pvc-..._mini-nortelog_postgres-data`. El PV es de tipo `local` y lleva una Node Affinity hacia ese nodo, así que cualquier Pod que use el volumen tiene que ejecutarse allí. Dentro de esa carpeta está `pgdata` con los ficheros de PostgreSQL (`PG_VERSION`, `base`, `global`...), 46 MB en total. Como los nodos de k3d son contenedores de Docker, esa carpeta no está en el disco del equipo directamente: `/var/lib/rancher/k3s` es un volumen de Docker (`c980cfb0...`) montado en el contenedor `server-0`. Es decir, los datos de la base viven en un volumen de Docker asociado al contenedor del nodo. No he consultado en qué ruta del equipo guarda Docker ese volumen.
+
+Nivel (a): borrar el Pod de PostgreSQL.
+
+```
+== ANTES (10:21:06) ==
+NAME                        READY   STATUS    RESTARTS   AGE   IP          NODE                         NOMINATED NODE   READINESS GATES
+postgres-55dd47f9b5-8rqnt   1/1     Running   0          61m   10.42.2.8   k3d-mini-nortelog-server-0   <none>           <none>
+ count 
+-------
+     3
+(1 row)
+
+== BORRO EL POD DE POSTGRES (10:21:06) ==
+pod "postgres-55dd47f9b5-8rqnt" deleted from mini-nortelog namespace
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
+== DESPUÉS (10:21:13) ==
+NAME                        READY   STATUS    RESTARTS   AGE   IP           NODE                         NOMINATED NODE   READINESS GATES
+postgres-55dd47f9b5-dwt4c   1/1     Running   0          7s    10.42.2.13   k3d-mini-nortelog-server-0   <none>           <none>
+ id |  origen  |  destino  |  estado   
+----+----------+-----------+-----------
+  1 | Bilbao   | Madrid    | en ruta
+  2 | Valencia | Sevilla   | entregado
+  3 | Vigo     | Barcelona | pendiente
+(3 rows)
+
+== LO QUE DICE EL ARRANQUE DE POSTGRES ==
+PostgreSQL Database directory appears to contain a database; Skipping initialization
+2026-12-16 09:21:07.123 UTC [1] LOG:  database system is ready to accept connections
+```
+
+Explicación. El Pod es desechable, pero los datos no están en él, sino en el volumen del nodo. Al borrar el Pod, el Deployment crea otro (el nombre cambió de `8rqnt` a `dwt4c`), la Node Affinity del PV lo obliga a ejecutarse otra vez en `server-0` y monta la misma carpeta. Al arrancar, el script de la imagen de PostgreSQL detecta que ya hay una base de datos y no la inicializa (`Skipping initialization`). Las 3 filas siguen ahí y el Pod nuevo estuvo listo en 7 s.
+
+Resultado del nivel (a). Los datos sobreviven.
+
+Nivel (b): `make stop` y `make start`.
+
+```
+== ANTES (10:22:35) ==
+volumen c980cfb086f0c38f8271cc9ddca5383f923ba18f91d4ea1a8d541c03a14b77b8
+== make stop (10:22:35) ==
+k3d cluster stop mini-nortelog
+[36mINFO[0m[0000] Stopping cluster 'mini-nortelog'             
+[36mINFO[0m[0015] Stopped cluster 'mini-nortelog'              
+== make start (10:22:51) ==
+k3d cluster start mini-nortelog
+[36mINFO[0m[0000] Using the k3d-tools node to gather environment information 
+[36mINFO[0m[0000] Starting new tools node...                   
+[36mINFO[0m[0000] Starting node 'k3d-mini-nortelog-tools'      
+[36mINFO[0m[0000] HostIP: using network gateway 172.19.0.1 address 
+[36mINFO[0m[0000] Starting cluster 'mini-nortelog'             
+[36mINFO[0m[0000] Starting servers...                          
+[36mINFO[0m[0000] Starting node 'k3d-mini-nortelog-server-0'   
+[36mINFO[0m[0008] Starting agents...                           
+[36mINFO[0m[0008] Starting node 'k3d-mini-nortelog-agent-0'    
+[36mINFO[0m[0008] Starting node 'k3d-mini-nortelog-agent-1'    
+[36mINFO[0m[0014] Starting helpers...                          
+[36mINFO[0m[0014] Starting node 'k3d-mini-nortelog-serverlb'   
+[36mINFO[0m[0020] Injecting records for hostAliases (incl. host.k3d.internal) and for 4 network members into CoreDNS configmap... 
+[36mINFO[0m[0022] Started cluster 'mini-nortelog'              
+kubectl get nodes
+NAME                         STATUS   ROLES           AGE   VERSION
+k3d-mini-nortelog-agent-0    Ready    <none>          16h   v1.35.5+k3s1
+k3d-mini-nortelog-agent-1    Ready    <none>          16h   v1.35.5+k3s1
+k3d-mini-nortelog-server-0   Ready    control-plane   16h   v1.35.5+k3s1
+== ESPERO A POSTGRES (10:23:14) ==
+== DESPUÉS (10:23:14) ==
+volumen c980cfb086f0c38f8271cc9ddca5383f923ba18f91d4ea1a8d541c03a14b77b8
+NAME                        READY   STATUS    RESTARTS   AGE   IP           NODE                         NOMINATED NODE   READINESS GATES
+postgres-55dd47f9b5-p8sf9   1/1     Running   0          28s   10.42.2.14   k3d-mini-nortelog-server-0   <none>           <none>
+ id |  origen  |  destino  |  estado   
+----+----------+-----------+-----------
+  1 | Bilbao   | Madrid    | en ruta
+  2 | Valencia | Sevilla   | entregado
+  3 | Vigo     | Barcelona | pendiente
+(3 rows)
+
+web -> 000
+make: *** [Makefile:26: test] Error 1
+```
+
+Salida de una comprobación posterior de las URLs.
+
+```
+== LA WEB RESPONDE TRAS 0 s DE ESPERA (10:27:51) ==
+web -> 200
+envios -> 200
+adminer -> 200
+```
+
+Explicación. `k3d cluster stop` para los contenedores de los nodos pero no los elimina, y los volúmenes de Docker pertenecen a esos contenedores, así que siguen existiendo. Al arrancar, los mismos contenedores recuperan el mismo volumen: el nombre `c980cfb0...` es idéntico antes y después. La parada tardó 16 s, el arranque 23 s, y PostgreSQL ya contestaba al terminar. El Pod de PostgreSQL tiene un nombre nuevo (`p8sf9`) y 28 s de vida; no he investigado por qué se recreó en vez de reiniciarse. Con las 3 filas intactas, el único fallo fue `web -> 000` en el primer `make test`, lanzado inmediatamente después del arranque: `000` significa que `curl` no pudo conectar, y lo interpreto como que Traefik aún no estaba escuchando. La segunda comprobación (`/tmp/p6e.log`) la hice más de 4 minutos después y ya respondía todo, así que no puedo decir cuánto duró ese hueco.
+
+Resultado del nivel (b). Los datos sobreviven.
+
+Nivel (c): `make destroy` y reconstrucción.
+
+Aquí añado `make secret` entre `cluster` y `deploy`. El enunciado indica `make cluster deploy`, pero el Secret no está en Git, así que hay que crearlo desde `.env` antes de desplegar. Mi razonamiento, sin haberlo probado, es que sin el Secret el Pod de PostgreSQL no podría arrancar al faltarle las credenciales y `make deploy` esperaría hasta agotar su tiempo.
+
+```
+== ANTES (10:29:06) ==
+volumen de k3s: c980cfb086f0c38f8271cc9ddca5383f923ba18f91d4ea1a8d541c03a14b77b8
+volúmenes de Docker: 26
+== make destroy ==
+k3d cluster delete mini-nortelog
+[36mINFO[0m[0000] Deleting cluster 'mini-nortelog'             
+[36mINFO[0m[0005] Deleting cluster network 'k3d-mini-nortelog' 
+[36mINFO[0m[0005] Deleting 1 attached volumes...               
+[36mINFO[0m[0005] Removing cluster details from default kubeconfig... 
+[36mINFO[0m[0005] Removing standalone kubeconfig file (if there is one)... 
+[36mINFO[0m[0005] Successfully deleted cluster mini-nortelog!  
+== TRAS DESTROY (10:29:12, 5 s) ==
+¿sigue existiendo el volumen? (1 = sí, 0 = no): 0
+volúmenes de Docker: 13
+== make cluster secret deploy ==
+k3d cluster create --config k3d/cluster.yaml
+[36mINFO[0m[0000] Using config file k3d/cluster.yaml (k3d.io/v1alpha5#simple) 
+[36mINFO[0m[0000] portmapping '8080:80' targets the loadbalancer: defaulting to [servers:*:proxy agents:*:proxy] 
+[36mINFO[0m[0000] Prep: Network                                
+[36mINFO[0m[0000] Created network 'k3d-mini-nortelog'          
+[36mINFO[0m[0000] Created image volume k3d-mini-nortelog-images 
+[36mINFO[0m[0000] Starting new tools node...                   
+[36mINFO[0m[0000] Starting node 'k3d-mini-nortelog-tools'      
+[36mINFO[0m[0001] Creating node 'k3d-mini-nortelog-server-0'   
+[36mINFO[0m[0001] Creating node 'k3d-mini-nortelog-agent-0'    
+[36mINFO[0m[0001] Creating node 'k3d-mini-nortelog-agent-1'    
+[36mINFO[0m[0001] Creating LoadBalancer 'k3d-mini-nortelog-serverlb' 
+[36mINFO[0m[0001] Using the k3d-tools node to gather environment information 
+[36mINFO[0m[0001] HostIP: using network gateway 172.19.0.1 address 
+[36mINFO[0m[0001] Starting cluster 'mini-nortelog'             
+[36mINFO[0m[0001] Starting servers...                          
+[36mINFO[0m[0001] Starting node 'k3d-mini-nortelog-server-0'   
+[36mINFO[0m[0007] Starting agents...                           
+[36mINFO[0m[0007] Starting node 'k3d-mini-nortelog-agent-0'    
+[36mINFO[0m[0007] Starting node 'k3d-mini-nortelog-agent-1'    
+[36mINFO[0m[0010] Starting helpers...                          
+[36mINFO[0m[0010] Starting node 'k3d-mini-nortelog-serverlb'   
+[36mINFO[0m[0017] Injecting records for hostAliases (incl. host.k3d.internal) and for 4 network members into CoreDNS configmap... 
+[36mINFO[0m[0019] Cluster 'mini-nortelog' created successfully! 
+[36mINFO[0m[0019] You can now use it like this:                
+kubectl cluster-info
+kubectl apply -f k8s/namespace.yaml
+namespace/mini-nortelog created
+kubectl -n mini-nortelog create secret generic postgres-credentials --from-env-file=.env --dry-run=client -o yaml | kubectl apply -f -
+secret/postgres-credentials created
+kubectl -n mini-nortelog label secret postgres-credentials app=postgres part-of=mini-nortelog --overwrite
+secret/postgres-credentials labeled
+kubectl apply -k k8s
+namespace/mini-nortelog unchanged
+configmap/web-html created
+service/adminer created
+service/envios created
+service/postgres created
+service/web created
+persistentvolumeclaim/postgres-data created
+deployment.apps/adminer created
+deployment.apps/envios created
+deployment.apps/postgres created
+deployment.apps/web created
+ingress.networking.k8s.io/nortelog created
+Waiting for deployment "web" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 1 of 2 updated replicas are available...
+deployment "web" successfully rolled out
+Waiting for deployment "envios" rollout to finish: 2 of 3 updated replicas are available...
+deployment "envios" successfully rolled out
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
+deployment "adminer" successfully rolled out
+== COMPROBACIÓN (10:34:19, 313 s desde el inicio) ==
+Did not find any relations.
+ERROR:  relation "envios" does not exist
+LINE 1: SELECT * FROM envios;
+                      ^
+command terminated with exit code 1
+¿existe el volumen antiguo? (1 = sí, 0 = no): 0
+volúmenes de Docker: 26
+web -> 200
+envios -> 200
+adminer -> 200
+```
+
+Explicación. `k3d cluster delete` elimina los contenedores de los nodos y también los volúmenes asociados: el volumen `c980cfb0...` dejó de existir y el número de volúmenes de Docker bajó de 26 a 13. No he desglosado cuáles eran esos 13. Con él desapareció la carpeta `/var/lib/rancher/k3s/storage/...` y, con ella, la base de datos. Al reconstruir, k3d creó volúmenes nuevos y PostgreSQL arrancó con un directorio vacío: `\dt` no encuentra ninguna tabla y `SELECT * FROM envios` da `relation "envios" does not exist`. La reconstrucción tardó 5 min 13 s contando el `destroy` (5 s), con las tres URLs en 200 al final.
+
+Resultado del nivel (c). Los datos se pierden.
+
+Conclusión. Con `local-path` sobre nodos de k3d, la persistencia depende de la vida del contenedor del nodo, no del disco del equipo: el PVC sobrevive a que se borre el Pod y a parar y arrancar el clúster, pero no a borrar el clúster. En un clúster real, el volumen estaría en un disco que no depende del nodo (almacenamiento de red o del proveedor). Además, `local-path` ata el volumen a un nodo concreto, así que si ese nodo se pierde, los datos son inaccesibles hasta recuperarlo (razonamiento, no lo he probado).
+
+Mejoras propuestas (no implementadas ni probadas). Hacer copias periódicas con `pg_dump` fuera del clúster, o montar una carpeta del equipo sobre `/var/lib/rancher/k3s/storage` con la opción de volúmenes de k3d, para que los datos sobrevivan a `make destroy`.
