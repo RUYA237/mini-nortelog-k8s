@@ -194,10 +194,10 @@ Las siete están en [docs/pruebas.md](docs/pruebas.md), con los comandos y las s
 ## 8. Limitaciones
 
 - Un solo servidor de control: no hay alta disponibilidad del plano de control.
-- PostgreSQL tiene una réplica y su volumen `local-path` queda atado al nodo donde se creó (afinidad de nodo del PV). Si ese nodo cae, mi razonamiento es que la base de datos no se puede mover; no lo he probado.
+- PostgreSQL tiene una réplica y su volumen `local-path` queda atado al nodo donde se creó (afinidad de nodo del PV). Si ese nodo cae, la base de datos no se puede mover y se queda sin servicio hasta que vuelve; lo comprobé en la segunda ejecución de la prueba 5.
 - Tras la prueba 5 los Pods no se reequilibran solos cuando el nodo vuelve.
 - En la prueba 5 hubo fallos esporádicos en envíos cuya causa no he determinado, y no medí cuánto duró la caída del DNS interno.
-- `make test` solo comprueba el código HTTP 200, no el contenido de las páginas. La página web desplegada muestra empresa y autor, pero no la fecha que pedía el enunciado.
+- `make test` solo comprueba el código HTTP 200, no el contenido de las páginas.
 - El Secret se crea desde `.env`: Kubernetes lo guarda en base64, no cifrado.
 - El CI despliega el clúster desde cero en GitHub Actions, pero depende de Docker Hub y de los tiempos del ejecutor: de 6 ejecuciones que llegaron a desplegar, 2 fallaron de forma intermitente (una por `make test` con código 000 y otra por Pods en `ImagePullBackOff`) y pasaron al corregir los reintentos o relanzar. No he confirmado la causa de la descarga fallida.
 
@@ -215,7 +215,6 @@ Las siete están en [docs/pruebas.md](docs/pruebas.md), con los comandos y las s
 
 - Hacer el CI menos dependiente de Docker Hub, por ejemplo precargando las imágenes o autenticándome, para reducir los fallos intermitentes de descarga.
 - Hacer que `make test` compruebe también el contenido de las páginas y no solo el código 200.
-- Mostrar la fecha en la web, que es lo que pedía el enunciado.
 - Probar el proyecto en WSL2 y con Podman, que aún no he comprobado.
 - Sustituir el Secret en base64 por una solución con cifrado, como Sealed Secrets o un gestor externo.
 
