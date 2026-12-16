@@ -1,6 +1,7 @@
-CLUSTER := mini-nortelog
-NS      := mini-nortelog
-IMAGES  := $(shell grep -rhE '^\s+image:' k8s | awk '{print $$2}' | sort -u)
+CLUSTER  := mini-nortelog
+NS       := mini-nortelog
+PLATFORM := linux/$(shell uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+IMAGES   := $(shell grep -rhE '^\s+image:' k8s | awk '{print $$2}' | sort -u)
 
 .DEFAULT_GOAL := help
 .PHONY: help cluster secret deploy test images stop start destroy
@@ -25,7 +26,7 @@ test:
 	@for h in web envios adminer; do code=$$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $$h.nortelog.localhost" http://localhost:8080); echo "$$h -> $$code"; [ "$$code" = "200" ] || exit 1; done
 
 images:
-	@for i in $(IMAGES); do docker pull $$i && k3d image import $$i -c $(CLUSTER) || exit 1; done
+	@tmp=$$(mktemp --suffix=.tar); for i in $(IMAGES); do docker pull --platform $(PLATFORM) $$i && docker save --platform $(PLATFORM) $$i -o $$tmp && k3d image import $$tmp -c $(CLUSTER) || { rm -f $$tmp; exit 1; }; done; rm -f $$tmp
 
 stop:
 	k3d cluster stop $(CLUSTER)
