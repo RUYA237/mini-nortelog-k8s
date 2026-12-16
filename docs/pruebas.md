@@ -183,3 +183,116 @@ Explicación. Al cambiar la imagen, el Deployment crea un ReplicaSet nuevo (`fd9
 Observación. En el último listado apareció un Pod del ReplicaSet retirado en estado `Error`. Al consultarlo después ya no existía (`NotFound`), así que lo interpreto como un Pod que se estaba apagando. No he investigado por qué se mostró como `Error` en vez de `Completed`.
 
 Resultado. Implementado y comprobado. La actualización y la vuelta atrás tardaron unos 30 s cada una y el Deployment terminó en `v1.10.1` con 3/3 réplicas.
+
+## Prueba 5: caída de un nodo
+
+Objetivo. Parar un nodo del clúster y observar qué servicio sigue respondiendo, qué se recupera solo y cuánto tarda.
+
+Qué hago. Antes de parar nada miro dónde corre cada Pod. En `agent-1` están un Pod de Envíos, el único Pod de CoreDNS, metrics-server y un `svclb-traefik`. Traefik, Adminer, Postgres y la web no están en ese nodo, y el volumen de Postgres está atado a `server-0` por Node Affinity. Paro el nodo con `k3d node stop k3d-mini-nortelog-agent-1` y durante unos 9 minutos compruebo cada 10 segundos el estado del nodo, los códigos HTTP de web y Adminer, cuántas de 6 peticiones a Envíos responden, el estado de los Pods de Envíos y el de Postgres. Después arranco el nodo con `k3d node start` y miro la recuperación.
+
+Salida con el nodo parado (cada línea es una comprobación).
+
+```
+== PARO agent-1 (09:57:07) ==
+09:57:07 nodo=Ready web=200 adminer=200 envios=4/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+09:57:27 nodo=Ready web=200 adminer=200 envios=4/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+09:57:46 nodo=Ready web=200 adminer=200 envios=3/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+09:58:03 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+09:58:15 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+09:58:26 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+09:58:38 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+09:58:49 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+09:59:02 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+09:59:14 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+09:59:25 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+09:59:37 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+09:59:48 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:00:00 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:00:11 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:00:23 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:00:34 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:00:46 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:00:56 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:01:09 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:01:20 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:01:33 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:01:45 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:01:56 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:02:08 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:02:19 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:02:31 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:02:42 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running ] postgres=Running
+10:02:54 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:03:05 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:03:17 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:03:28 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:03:40 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:03:51 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:04:03 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:04:14 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:04:26 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:04:37 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:04:50 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:05:02 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:05:13 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:05:26 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:05:38 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:05:49 nodo=NotReady web=200 adminer=200 envios=5/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+10:06:01 nodo=NotReady web=200 adminer=200 envios=6/6 dns=FALLA pods_envios=[      3 Running       1 Terminating ] postgres=Running
+```
+
+Salida al arrancar el nodo.
+
+```
+== ARRANCO agent-1 (10:16:40) ==
+[36mINFO[0m[0000] Starting node 'k3d-mini-nortelog-agent-1'    
+10:16:41 nodo=NotReady envios=[      3 Running       1 Terminating ] coredns=[Terminating Running ]
+10:16:46 nodo=Ready envios=[      3 Running ] coredns=[Running ]
+== FINAL (10:16:47) ==
+NAME                         STATUS   ROLES           AGE   VERSION
+k3d-mini-nortelog-agent-0    Ready    <none>          16h   v1.35.5+k3s1
+k3d-mini-nortelog-agent-1    Ready    <none>          16h   v1.35.5+k3s1
+k3d-mini-nortelog-server-0   Ready    control-plane   16h   v1.35.5+k3s1
+NAME                        READY   STATUS    RESTARTS   AGE   IP           NODE                         NOMINATED NODE   READINESS GATES
+adminer-7875f859c4-qc29f    1/1     Running   0          53m   10.42.0.12   k3d-mini-nortelog-agent-0    <none>           <none>
+envios-6c5d845897-kkrvz     1/1     Running   0          13m   10.42.0.17   k3d-mini-nortelog-agent-0    <none>           <none>
+envios-6c5d845897-tbjcq     1/1     Running   0          24m   10.42.0.16   k3d-mini-nortelog-agent-0    <none>           <none>
+envios-6c5d845897-w59mb     1/1     Running   0          24m   10.42.2.11   k3d-mini-nortelog-server-0   <none>           <none>
+postgres-55dd47f9b5-8rqnt   1/1     Running   0          57m   10.42.2.8    k3d-mini-nortelog-server-0   <none>           <none>
+web-854d98bdc5-dhq6c        1/1     Running   0          77m   10.42.0.10   k3d-mini-nortelog-agent-0    <none>           <none>
+web-854d98bdc5-gpscp        1/1     Running   0          38m   10.42.2.9    k3d-mini-nortelog-server-0   <none>           <none>
+NAME                                      READY   STATUS      RESTARTS      AGE   IP           NODE                         NOMINATED NODE   READINESS GATES
+coredns-8db54c48d-z8xlr                   1/1     Running     0             13m   10.42.2.12   k3d-mini-nortelog-server-0   <none>           <none>
+web -> 200
+envios -> 200
+adminer -> 200
+```
+
+Resultados observados.
+
+- Web, Adminer y Postgres no tuvieron ninguna caída: web y Adminer devolvieron 200 en todas las comprobaciones y Postgres siguió en `Running`.
+- Parada a las 09:57:07. El nodo pasó a `NotReady` entre las 09:57:46 y las 09:58:03, es decir, en menos de un minuto.
+- Mientras el nodo seguía figurando como `Ready` pero estaba parado, Envíos respondió 4 de 6 y 3 de 6 peticiones. Después de `NotReady` respondió 5 o 6 de 6, con un fallo suelto aproximadamente cada 12 peticiones, que seguía apareciendo después de crearse el Pod de repuesto. No he determinado la causa. Con el nodo todavía apagado hice 30 peticiones más y respondieron las 30.
+- Hacia las 10:02:54, unos 5 min 47 s después de la parada y unos 5 minutos después de `NotReady`, apareció un Pod nuevo de Envíos y otro de CoreDNS (en `server-0`). Los Pods de `agent-1` quedaron en `Terminating`.
+- Al consultar los endpoints de Envíos con el nodo parado, el Pod muerto aparecía con `ready: false`, `serving: false` y `terminating: true`, y los otros tres con `ready: true`.
+- Al arrancar el nodo (10:16:40) estuvo `Ready` a las 10:16:46, unos 6 s, y los Pods `Terminating` desaparecieron a la vez. `make test` dio 200 en las tres URLs. Los Pods no volvieron a `agent-1`: tras la recuperación no tiene ningún Pod del proyecto.
+
+Explicación técnica.
+
+Cuando paro el contenedor del nodo, el kubelet deja de enviar sus latidos al plano de control. El controlador de nodos espera un margen de gracia y, al no recibir nada, marca el nodo como `NotReady` y le añade el taint `node.kubernetes.io/unreachable`. Eso es lo que vi en menos de un minuto.
+
+Marcar el nodo como `NotReady` no mueve los Pods. Kubernetes añade por defecto a cada Pod una tolerancia de 300 s a ese taint, y solo pasado ese tiempo los expulsa. El tiempo que medí (unos 5 minutos desde `NotReady`) coincide con ese valor. Al expulsarlos, el ReplicaSet de Envíos ve que le falta un Pod y crea uno nuevo en otro nodo, y lo mismo hace el Deployment de CoreDNS. Por eso la recuperación automática tarda unos 5 minutos y no segundos, a diferencia de la prueba 1, donde el nodo estaba sano.
+
+El Pod antiguo queda en `Terminating` porque solo el kubelet del nodo caído puede confirmar que el contenedor se ha parado, y ese kubelet no responde. Desaparece cuando el nodo vuelve, como vi al arrancarlo.
+
+Mientras el nodo estaba caído, el Pod muerto no recibía tráfico de forma deliberada: el EndpointSlice lo marcó como no listo, y Traefik solo envía peticiones a los endpoints listos. Por eso Envíos siguió contestando con los otros dos Pods, que estaban en `agent-0` y `server-0`.
+
+Web, Adminer y Postgres no se vieron afectados simplemente porque no estaban en `agent-1`. En el caso de Postgres es una coincidencia relevante: con `local-path` el volumen es una carpeta dentro del contenedor del nodo donde se creó, y el PV lleva una Node Affinity hacia `server-0`. Si Postgres hubiera estado en `agent-1`, al caer el nodo no habría podido arrancar en otro sitio, porque su volumen solo existe en ese nodo, y se habría quedado sin servicio hasta recuperarlo. Esto último es un razonamiento, no lo he probado.
+
+Punto débil detectado. CoreDNS tiene una sola réplica y estaba en `agent-1`, así que es un punto único de fallo: mientras no se reprogramó, el DNS interno (nombres de Service como `postgres` o `envios`) no tenía servidor. Mi comprobación de DNS durante la prueba usaba `nslookup`, que falla en estos Pods porque prueba el dominio de búsqueda de Tailscale heredado del equipo (`tailcb252f.ts.net`), así que no puedo decir cuánto duró el hueco real. Después de la recuperación, una resolución por nombre de Service con `wget` funcionó, con CoreDNS ya en `server-0`.
+
+Kubernetes no reequilibra los Pods cuando el nodo vuelve: los Pods que se movieron se quedan donde están, por eso `agent-1` terminó vacío.
+
+Mejoras propuestas (no implementadas). Subir CoreDNS a 2 réplicas, repartir las réplicas de web y Envíos entre nodos con `topologySpreadConstraints` y reducir la tolerancia de 300 s si se quiere una recuperación más rápida.
+
+Resultado. Implementado y comprobado. Con un nodo caído, los servicios que no dependían de él siguieron sin interrupción y los que sí (un Pod de Envíos y CoreDNS) se recuperaron solos en unos 5 minutos. Quedan dos puntos abiertos que no he resuelto: la duración real de la caída del DNS y la causa de los fallos esporádicos de Envíos.
