@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  K3D_VERSION: v5.9.0
+  KUBECONFORM_VERSION: v0.7.0
+  GITLEAKS_VERSION: 8.28.0
+  YAMLLINT_VERSION: 1.35.1
+  K8S_SCHEMA_VERSION: 1.35.0
+
+jobs:
+  validar:
+    name: validar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Descargar el repositorio (historial completo)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: yamllint
+        run: |
+          pip install "yamllint==${YAMLLINT_VERSION}"
+          yamllint .
+
+      - name: kubeconform
+        run: |
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar -xz kubeconform
+          kubectl kustomize k8s \
+            | ./kubeconform -strict -summary -kubernetes-version "${K8S_SCHEMA_VERSION}" -
+
+      - name: gitleaks
+        run: |
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz gitleaks
+          ./gitleaks detect --source . --redact --verbose
+
+  desplegar:
+    name: desplegar
+    needs: validar
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v4
+
+      - name: Instalar k3d
+        run: |
+          curl -fsSL -o /tmp/k3d "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
+          sudo install -m 0755 /tmp/k3d /usr/local/bin/k3d
+          k3d version
+
+      - name: Preparar .env desde el ejemplo
+        run: cp .env.example .env
+
+      - name: Crear el clúster
+        run: make cluster
+
+      - name: Crear el Secret
+        run: make secret
+
+      - name: Desplegar
+        run: make deploy
+
+      - name: Probar las tres URLs
+        run: make test
+
+      - name: Diagnóstico si algo falla
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl -n mini-nortelog describe pods || true
+          kubectl -n mini-nortelog get events --sort-by=.lastTimestamp || true
+
+      - name: Borrar el clúster
+        if: always()
+        run: make destroy
