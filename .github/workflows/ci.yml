@@ -54,8 +54,8 @@ jobs:
 
       - name: Instalar k3d
         run: |
-          curl -fsSL -o k3d "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
-          sudo install -m 0755 k3d /usr/local/bin/k3d
+          curl -fsSL -o /tmp/k3d "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
+          sudo install -m 0755 /tmp/k3d /usr/local/bin/k3d
           k3d version
 
       - name: Preparar .env desde el ejemplo
