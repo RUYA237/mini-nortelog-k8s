@@ -539,3 +539,114 @@ Resultado del nivel (c). Los datos se pierden.
 Conclusión. Con `local-path` sobre nodos de k3d, la persistencia depende de la vida del contenedor del nodo, no del disco del equipo: el PVC sobrevive a que se borre el Pod y a parar y arrancar el clúster, pero no a borrar el clúster. En un clúster real, el volumen estaría en un disco que no depende del nodo (almacenamiento de red o del proveedor). Además, `local-path` ata el volumen a un nodo concreto, así que si ese nodo se pierde, los datos son inaccesibles hasta recuperarlo (razonamiento, no lo he probado).
 
 Mejoras propuestas (no implementadas ni probadas). Hacer copias periódicas con `pg_dump` fuera del clúster, o montar una carpeta del equipo sobre `/var/lib/rancher/k3s/storage` con la opción de volúmenes de k3d, para que los datos sobrevivan a `make destroy`.
+
+## Prueba 7: reconstrucción total
+
+Objetivo. Partir de un clúster borrado y llegar a las tres URLs funcionando, midiendo cuánto tarda.
+
+Qué hago. Ejecuto `make destroy` y después el flujo del enunciado, `make cluster secret deploy test`, midiendo con `SECONDS` el tiempo de cada fase. No uso `make images`, así que los nodos descargan las imágenes de Docker Hub. Al final listo en los eventos de Kubernetes cuánto tardó cada descarga de imagen. Inicio a las 10:37:49 y fin a las 10:42:38.
+
+```
+== INICIO (10:37:49) ==
+k3d cluster delete mini-nortelog
+[36mINFO[0m[0000] Deleting cluster 'mini-nortelog'             
+[36mINFO[0m[0003] Deleting cluster network 'k3d-mini-nortelog' 
+[36mINFO[0m[0003] Deleting 1 attached volumes...               
+[36mINFO[0m[0003] Removing cluster details from default kubeconfig... 
+[36mINFO[0m[0003] Removing standalone kubeconfig file (if there is one)... 
+[36mINFO[0m[0003] Successfully deleted cluster mini-nortelog!  
+== destroy: 3 s (acumulado 3 s) ==
+k3d cluster create --config k3d/cluster.yaml
+[36mINFO[0m[0000] Using config file k3d/cluster.yaml (k3d.io/v1alpha5#simple) 
+[36mINFO[0m[0000] portmapping '8080:80' targets the loadbalancer: defaulting to [servers:*:proxy agents:*:proxy] 
+[36mINFO[0m[0000] Prep: Network                                
+[36mINFO[0m[0000] Created network 'k3d-mini-nortelog'          
+[36mINFO[0m[0000] Created image volume k3d-mini-nortelog-images 
+[36mINFO[0m[0000] Starting new tools node...                   
+[36mINFO[0m[0000] Starting node 'k3d-mini-nortelog-tools'      
+[36mINFO[0m[0001] Creating node 'k3d-mini-nortelog-server-0'   
+[36mINFO[0m[0001] Creating node 'k3d-mini-nortelog-agent-0'    
+[36mINFO[0m[0001] Creating node 'k3d-mini-nortelog-agent-1'    
+[36mINFO[0m[0001] Creating LoadBalancer 'k3d-mini-nortelog-serverlb' 
+[36mINFO[0m[0001] Using the k3d-tools node to gather environment information 
+[36mINFO[0m[0001] HostIP: using network gateway 172.19.0.1 address 
+[36mINFO[0m[0001] Starting cluster 'mini-nortelog'             
+[36mINFO[0m[0001] Starting servers...                          
+[36mINFO[0m[0001] Starting node 'k3d-mini-nortelog-server-0'   
+[36mINFO[0m[0007] Starting agents...                           
+[36mINFO[0m[0007] Starting node 'k3d-mini-nortelog-agent-1'    
+[36mINFO[0m[0007] Starting node 'k3d-mini-nortelog-agent-0'    
+[36mINFO[0m[0010] Starting helpers...                          
+[36mINFO[0m[0010] Starting node 'k3d-mini-nortelog-serverlb'   
+[36mINFO[0m[0016] Injecting records for hostAliases (incl. host.k3d.internal) and for 4 network members into CoreDNS configmap... 
+[36mINFO[0m[0018] Cluster 'mini-nortelog' created successfully! 
+[36mINFO[0m[0018] You can now use it like this:                
+kubectl cluster-info
+== cluster: 19 s (acumulado 22 s) ==
+kubectl apply -f k8s/namespace.yaml
+namespace/mini-nortelog created
+kubectl -n mini-nortelog create secret generic postgres-credentials --from-env-file=.env --dry-run=client -o yaml | kubectl apply -f -
+secret/postgres-credentials created
+kubectl -n mini-nortelog label secret postgres-credentials app=postgres part-of=mini-nortelog --overwrite
+secret/postgres-credentials labeled
+== secret: 1 s (acumulado 23 s) ==
+kubectl apply -k k8s
+namespace/mini-nortelog unchanged
+configmap/web-html created
+service/adminer created
+service/envios created
+service/postgres created
+service/web created
+persistentvolumeclaim/postgres-data created
+deployment.apps/adminer created
+deployment.apps/envios created
+deployment.apps/postgres created
+deployment.apps/web created
+ingress.networking.k8s.io/nortelog created
+Waiting for deployment "web" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 1 of 2 updated replicas are available...
+deployment "web" successfully rolled out
+deployment "envios" successfully rolled out
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
+deployment "adminer" successfully rolled out
+== deploy: 265 s (acumulado 288 s) ==
+web -> 200
+envios -> 200
+adminer -> 200
+== test: 1 s (acumulado 289 s) ==
+== FIN (10:42:38), TOTAL 289 s ==
+== DESCARGAS DE IMÁGENES EN LOS NODOS ==
+Successfully pulled image "adminer:4.8.1" in 2m26.497s
+Successfully pulled image "nginx:1.27.3-alpine" in 1m28.325s
+Successfully pulled image "nginx:1.27.3-alpine" in 56.538s
+Successfully pulled image "postgres:16.6-alpine" in 56.626s
+Successfully pulled image "rancher/klipper-helm:v0.10.0-build20260513" in 1m52.544s
+Successfully pulled image "rancher/klipper-helm:v0.10.0-build20260513" in 1m52.549s
+Successfully pulled image "rancher/klipper-lb:v0.4.17" in 14.867s
+Successfully pulled image "rancher/klipper-lb:v0.4.17" in 19.272s
+Successfully pulled image "rancher/klipper-lb:v0.4.17" in 22.801s
+Successfully pulled image "rancher/local-path-provisioner:v0.0.36" in 3m7.075s
+Successfully pulled image "rancher/mirrored-coredns-coredns:1.14.3" in 1m44.891s
+Successfully pulled image "rancher/mirrored-library-busybox:1.37.0" in 3.891s
+Successfully pulled image "rancher/mirrored-library-traefik:3.6.13" in 55.463s
+Successfully pulled image "rancher/mirrored-metrics-server:v0.8.1" in 1m36.291s
+Successfully pulled image "traefik/whoami:v1.10.1" in 17.747s
+Successfully pulled image "traefik/whoami:v1.10.1" in 1m22.6s
+Successfully pulled image "traefik/whoami:v1.10.1" in 33.59s
+```
+
+Resultados.
+
+- destroy: 3 s.
+- cluster: 19 s.
+- secret: 1 s.
+- deploy: 265 s.
+- test: 1 s.
+- Total: 289 s (4 min 49 s). Las tres URLs (web, envios y adminer) devuelven 200.
+
+Explicación. Crear el clúster es rápido (19 s) y casi todo el tiempo está en `make deploy`, que espera a que los Pods estén listos, más del 90 % del total. Los eventos muestran que lo que lleva tiempo es la descarga de imágenes de Docker Hub, entre unos segundos y más de 3 minutos según la imagen (por ejemplo `local-path-provisioner` 3 min 7 s, `adminer` 2 min 26 s, `coredns` 1 min 44 s o `nginx` 1 min 28 s). Cada nodo es un contenedor con su propio almacén de imágenes, así que cada uno descarga por separado las que necesita (`nginx` y `whoami` aparecen varias veces). Las descargas se hacen a la vez, por eso sus tiempos no se suman. Además de las cuatro imágenes del proyecto, K3s descarga en cada clúster nuevo las suyas (CoreDNS, Traefik, metrics-server, el provisionador de `local-path`, klipper-lb y klipper-helm). Interpreto que PostgreSQL tarda en arrancar porque su PVC necesita al provisionador de `local-path`, que fue la descarga más larga, pero no lo he comprobado. En la prueba 6 la reconstrucción tardó 5 min 13 s, del mismo orden. El tiempo depende de la velocidad de conexión a Docker Hub, así que en otro equipo será distinto.
+
+Mejora pendiente de medir. Usar `make images` entre `cluster` y `secret` para importar las cuatro imágenes del proyecto desde la caché local de Docker. No cubre las imágenes de K3s, así que habría que medir cuánto se gana.
+
+Resultado. Implementado y comprobado. La reconstrucción total tarda unos 5 minutos en mi equipo y funciona con el flujo del enunciado.
