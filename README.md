@@ -1,7 +1,146 @@
 # mini-nortelog-k8s
 
-Plataforma reducida de la empresa ficticia NorteLog sobre un clúster local de Kubernetes creado con k3d. Proyecto formativo de 2º ASIR.
+[![CI](https://github.com/RUYA237/mini-nortelog-k8s/actions/workflows/ci.yml/badge.svg)](https://github.com/RUYA237/mini-nortelog-k8s/actions/workflows/ci.yml)
 
-> En construcción: el README completo llega en la última fase.
+## 1. Qué es
 
-Autor: Raúl Yagüe Hidalgo · Licencia: MIT
+Un clúster de Kubernetes local, creado con k3d, que despliega los servicios de una empresa ficticia, NorteLog: una web, un servicio de envíos, una base de datos PostgreSQL y Adminer para consultarla. Todo se levanta con cuatro comandos `make` y se puede destruir y reconstruir en menos de cinco minutos.
+
+In short: a local Kubernetes cluster built with k3d for a fictional company called NorteLog.
+It runs a web page, a shipping service, PostgreSQL with persistent storage and Adminer behind a single Traefik Ingress.
+Anyone can clone it and run `make cluster secret deploy test`; a GitHub Actions pipeline validates and deploys it on every push.
+
+## 2. Arquitectura
+
+Nivel 1: cómo llega una petición.
+
+```mermaid
+flowchart LR
+  U["Navegador o curl"] -->|"localhost:8080"| LB["k3d serverlb"]
+  LB --> T["Traefik (Ingress)"]
+  T -->|"web.nortelog.localhost"| W["Service web"]
+  T -->|"envios.nortelog.localhost"| E["Service envios"]
+  T -->|"adminer.nortelog.localhost"| A["Service adminer"]
+```
+
+Nivel 2: qué hay dentro del namespace `mini-nortelog`.
+
+```mermaid
+flowchart TB
+  CM["ConfigMap: empresa, autor, fecha"] --> W["web: nginx x2"]
+  E["envios: whoami x3 (probes readiness y liveness)"]
+  A["adminer x1"] -->|"Service postgres"| P["postgres x1"]
+  S["Secret postgres-credentials (desde .env)"] --> P
+  P --- V["PVC 1 GiB, StorageClass local-path"]
+```
+
+El clúster tiene 1 servidor y 2 agentes. Dónde cae cada Pod lo decide el planificador de Kubernetes; no lo fijo yo.
+
+## 3. Tecnologías
+
+- k3d v5.9.0 con K3s `rancher/k3s:v1.35.5-k3s1` (versión fijada en `k3d/cluster.yaml`).
+- Traefik (el que trae K3s) como Ingress y `local-path` como StorageClass.
+- Imágenes fijadas, nunca `latest`: `nginx:1.27.3-alpine`, `traefik/whoami:v1.10.1`, `postgres:16.6-alpine`, `adminer:4.8.1`.
+- Kustomize (integrado en kubectl) para aplicar los manifiestos.
+- GNU Make como interfaz de uso.
+- GitHub Actions con yamllint, kubeconform y gitleaks.
+
+## 4. Prerrequisitos
+
+Versiones con las que lo he probado:
+
+| Herramienta | Versión |
+|---|---|
+| Fedora | 45 |
+| Docker | 29.10.1 |
+| k3d | v5.9.0 |
+| kubectl (cliente) | v1.37.4 |
+| GNU Make | 4.4.1 |
+| curl | 8.21.0 |
+
+- Uso Docker, no Podman. No lo he probado con Podman ni en otros sistemas.
+- Con el clúster en reposo, los cuatro contenedores de k3d suman unos 1,04 GiB de RAM (medido con `docker stats`; mi equipo tiene 30 GiB).
+- El puerto 8080 del equipo debe estar libre.
+- El cliente kubectl va dos versiones menores por delante del servidor (v1.35.5). Solo da un aviso y todo funciona.
+
+## 5. Cómo levantarlo
+
+```bash
+cp .env.example .env     # credenciales de PostgreSQL (el .env real no se sube a Git)
+make cluster secret deploy test
+```
+
+Cuando termina, `make test` comprueba que las tres URLs responden 200:
+
+- http://web.nortelog.localhost:8080
+- http://envios.nortelog.localhost:8080
+- http://adminer.nortelog.localhost:8080
+
+El Secret no está en Git: `make secret` lo crea con `kubectl create secret` a partir de `.env`. Por eso va entre `cluster` y `deploy`.
+
+| Objetivo | Qué hace |
+|---|---|
+| `make cluster` | Crea el clúster con `k3d/cluster.yaml` |
+| `make secret` | Crea el namespace y el Secret de PostgreSQL desde `.env` |
+| `make deploy` | Aplica `k8s/` con Kustomize y espera a que los Deployments estén listos |
+| `make test` | Comprueba que las tres URLs responden 200 |
+| `make images` | Precarga las imágenes en los nodos (opcional) |
+| `make stop` / `make start` | Para y arranca el clúster sin perder datos |
+| `make destroy` | Borra el clúster y sus datos |
+
+En mi equipo, destruir y reconstruir todo tardó 289 s (prueba 7); casi todo es descarga de imágenes desde Docker Hub. No he medido cuánto lo reduce `make images`.
+
+## 6. Estructura del repositorio
+
+```text
+.
+├── .github/workflows/ci.yml        # pipeline: validar y desplegar
+├── .yamllint.yml                   # configuración de yamllint
+├── .env.example                    # plantilla de credenciales (el .env real está en .gitignore)
+├── Makefile
+├── k3d/cluster.yaml                # definición del clúster
+├── k8s/                            # manifiestos (kustomization.yaml, namespace, ingress)
+│   ├── web/  envios/  postgres/  adminer/
+├── docs/
+│   ├── adr/001-k3d.md              # por qué k3d
+│   └── pruebas.md                  # las 7 pruebas con salidas reales
+└── runbooks/RB-01-despliegue-desde-cero.md
+```
+
+## 7. Pruebas
+
+Las siete están en [docs/pruebas.md](docs/pruebas.md), con los comandos y las salidas reales.
+
+| # | Prueba | Resultado resumido |
+|---|---|---|
+| 1 | Autorreparación | Borro un Pod y Kubernetes crea otro en unos 2 s |
+| 2 | Reparto de carga | 30 peticiones a envíos: 10/10/10 entre los 3 Pods |
+| 3 | Escalado | 3 → 5 → 2 réplicas; `apply` devuelve a 3 |
+| 4 | Actualización y vuelta atrás | v1.10.1 → v1.10.2 y `rollout undo`, unos 30 s cada uno |
+| 5 | Caída de un nodo | Nodo `NotReady` en menos de un minuto; los Pods de reemplazo aparecen a los ~5 min |
+| 6 | Persistencia | Los datos sobreviven a borrar el Pod y a `stop`/`start`; se pierden con `destroy` |
+| 7 | Reconstrucción total | `destroy` + `cluster secret deploy test` en 289 s |
+
+## 8. Limitaciones
+
+- Un solo servidor de control: no hay alta disponibilidad del plano de control.
+- PostgreSQL tiene una réplica y su volumen `local-path` queda atado al nodo donde se creó (afinidad de nodo del PV). Si ese nodo cae, mi razonamiento es que la base de datos no se puede mover; no lo he probado.
+- Tras la prueba 5 los Pods no se reequilibran solos cuando el nodo vuelve.
+- En la prueba 5 hubo fallos esporádicos en envíos cuya causa no he determinado, y no medí cuánto duró la caída del DNS interno.
+- `make test` solo comprueba el código HTTP 200, no el contenido de las páginas. La página web desplegada muestra empresa y autor, pero no la fecha que pedía el enunciado.
+- El Secret se crea desde `.env`: Kubernetes lo guarda en base64, no cifrado.
+- El pipeline de GitHub Actions está escrito y sus validaciones pasan en local, pero el despliegue en CI solo se verá en verde tras subir el repositorio.
+
+## 9. Lo que he aprendido
+
+- `k3d image import` falla con el almacén de imágenes containerd de Docker; lo resuelvo con `docker save --platform` y luego importando el `.tar`.
+- Kubernetes tarda unos 5 minutos en recrear los Pods de un nodo caído (tolerancia por defecto de 300 s), y los Pods viejos se quedan en `Terminating` hasta que el nodo vuelve.
+- Probar el DNS interno desde un Pod depende del dominio de búsqueda del `resolv.conf`; mi primera comprobación con `nslookup` falló por eso, no porque el DNS estuviera roto.
+- Un volumen `local-path` vive dentro del contenedor del nodo, así que `make destroy` borra los datos y `stop`/`start` no.
+- Un Secret no debe estar en Git: lo creo en el momento del despliegue desde un `.env` ignorado.
+
+## 10. Autor y licencia
+
+Raúl Yagüe Hidalgo, 2º ASIR. Licencia MIT (ver [LICENSE](LICENSE)).
+
+Proyecto formativo. NorteLog es una empresa ficticia y no existe ningún cliente real detrás.
