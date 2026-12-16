@@ -4,11 +4,11 @@ Todas las pruebas se han hecho sobre el clúster `mini-nortelog` (1 server y 2 a
 
 ## Prueba 1: autorreparación
 
-**Objetivo.** Comprobar que, si borro un Pod de la web, el Deployment crea otro solo.
+Objetivo. Comprobar que, si borro un Pod de la web, el Deployment crea otro solo.
 
-**Qué hago.** El Deployment `web` pide 2 réplicas. Borro uno de sus Pods con `kubectl delete pod`, compruebo con `curl` si la web responde, y miro cómo aparece el Pod nuevo y los eventos del clúster.
+Qué hago. El Deployment `web` pide 2 réplicas. Borro uno de sus Pods con `kubectl delete pod`, compruebo con `curl` si la web responde, y miro cómo aparece el Pod nuevo y los eventos del clúster.
 
-**Salida.**
+Salida.
 
 ```
 == ANTES (09:38:21) ==
@@ -38,19 +38,19 @@ web-854d98bdc5-gpscp   1/1     Running   0          2s
 1s   Normal   Started           pod/web-854d98bdc5-gpscp     Container started
 ```
 
-**Explicación.** Un Deployment no gestiona Pods directamente, sino a través de un ReplicaSet, que vigila que el número de Pods sea el deseado (2). Al borrar uno, el ReplicaSet ve que hay 1 en vez de 2 y crea otro (`SuccessfulCreate`). El Pod nuevo se programó en el server, y como la imagen ya estaba en el nodo no hubo que descargarla. A los 2 segundos volvía a haber 2 Pods `Running`, sin que yo hiciera nada.
+Explicación. Un Deployment no gestiona Pods directamente, sino a través de un ReplicaSet, que vigila que el número de Pods sea el deseado (2). Al borrar uno, el ReplicaSet ve que hay 1 en vez de 2 y crea otro (`SuccessfulCreate`). El Pod nuevo se programó en el server, y como la imagen ya estaba en el nodo no hubo que descargarla. A los 2 segundos volvía a haber 2 Pods `Running`, sin que yo hiciera nada.
 
-**Observación.** La petición que hice justo al borrar el Pod devolvió **502** en vez de 200. Lo interpreto como que Traefik aún enviaba tráfico al Pod que se estaba parando. Es una sola petición, así que no puedo medir cuánto dura ese hueco, pero indica que la recuperación es rápida y no es una caída cero. Una mejora posible sería añadir una `readinessProbe` a la web y un retardo de apagado.
+Observación. La petición que hice justo al borrar el Pod devolvió 502 en vez de 200. Lo interpreto como que Traefik aún enviaba tráfico al Pod que se estaba parando. Es una sola petición, así que no puedo medir cuánto dura ese hueco, pero indica que la recuperación es rápida y no es una caída cero. Una mejora posible sería añadir una `readinessProbe` a la web y un retardo de apagado.
 
-**Resultado.** Implementado y comprobado. La autorreparación funciona (unos 2 s).
+Resultado. Implementado y comprobado. La autorreparación funciona (unos 2 s).
 
 ## Prueba 2: reparto de carga
 
-**Objetivo.** Comprobar que varias peticiones a Envíos las atienden Pods distintos.
+Objetivo. Comprobar que varias peticiones a Envíos las atienden Pods distintos.
 
-**Qué hago.** Hago 30 peticiones a `http://envios.nortelog.localhost:8080`. La imagen whoami responde con su `Hostname`, que es el nombre del Pod, y cuento cuántas veces responde cada uno.
+Qué hago. Hago 30 peticiones a `http://envios.nortelog.localhost:8080`. La imagen whoami responde con su `Hostname`, que es el nombre del Pod, y cuento cuántas veces responde cada uno.
 
-**Salida.**
+Salida.
 
 ```
 == 30 PETICIONES A ENVIOS (peticiones atendidas por cada Pod) ==
@@ -59,17 +59,17 @@ web-854d98bdc5-gpscp   1/1     Running   0          2s
      10 Hostname: envios-6c5d845897-lvbtw
 ```
 
-**Explicación.** Las peticiones entran por Traefik, que las reparte entre los Pods del Service `envios`. Salieron exactamente 10 peticiones por Pod sobre 30, lo que indica un reparto por turnos (round-robin) entre los 3 Pods.
+Explicación. Las peticiones entran por Traefik, que las reparte entre los Pods del Service `envios`. Salieron exactamente 10 peticiones por Pod sobre 30, lo que indica un reparto por turnos (round-robin) entre los 3 Pods.
 
-**Resultado.** Implementado y comprobado. Los 3 Pods atienden peticiones por igual.
+Resultado. Implementado y comprobado. Los 3 Pods atienden peticiones por igual.
 
 ## Prueba 3: escalado
 
-**Objetivo.** Comprobar que Envíos puede pasar de 3 a 5 réplicas y volver a 2.
+Objetivo. Comprobar que Envíos puede pasar de 3 a 5 réplicas y volver a 2.
 
-**Qué hago.** Uso `kubectl scale` para pedir 5 réplicas, espero a que estén listas y miro en qué nodo se ha puesto cada una. Después pido 2 réplicas. Por último vuelvo a aplicar `kubectl apply -k k8s` para dejarlo en 3, que es lo que declara el YAML.
+Qué hago. Uso `kubectl scale` para pedir 5 réplicas, espero a que estén listas y miro en qué nodo se ha puesto cada una. Después pido 2 réplicas. Por último vuelvo a aplicar `kubectl apply -k k8s` para dejarlo en 3, que es lo que declara el YAML.
 
-**Salida.**
+Salida.
 
 ```
 == ANTES ==
@@ -99,17 +99,17 @@ NAME     READY   UP-TO-DATE   AVAILABLE   AGE
 envios   3/3     3            3           35m
 ```
 
-**Explicación.** Escalar solo cambia el número de réplicas del Deployment. El ReplicaSet crea los Pods que faltan o borra los que sobran hasta llegar a ese número. Con 5 réplicas, el planificador de Kubernetes repartió los Pods entre los tres nodos (2 en agent-0, 2 en agent-1 y 1 en server-0, columna `NODE`). Al bajar a 2, el ReplicaSet eligió él qué Pods borrar y dejó 2. Escalar con `kubectl scale` cambia el clúster pero no el fichero YAML, así que al volver a aplicar el manifiesto el Deployment vuelve a las 3 réplicas declaradas: el YAML es la fuente de verdad.
+Explicación. Escalar solo cambia el número de réplicas del Deployment. El ReplicaSet crea los Pods que faltan o borra los que sobran hasta llegar a ese número. Con 5 réplicas, el planificador de Kubernetes repartió los Pods entre los tres nodos (2 en agent-0, 2 en agent-1 y 1 en server-0, columna `NODE`). Al bajar a 2, el ReplicaSet eligió él qué Pods borrar y dejó 2. Escalar con `kubectl scale` cambia el clúster pero no el fichero YAML, así que al volver a aplicar el manifiesto el Deployment vuelve a las 3 réplicas declaradas: el YAML es la fuente de verdad.
 
-**Resultado.** Implementado y comprobado. El escalado a 5 tardó unos 10 s en tener todos los Pods listos.
+Resultado. Implementado y comprobado. El escalado a 5 tardó unos 10 s en tener todos los Pods listos.
 
 ## Prueba 4: actualización y vuelta atrás
 
-**Objetivo.** Comprobar que puedo cambiar la versión de Envíos sin parar el servicio, seguir el despliegue y volver a la versión anterior.
+Objetivo. Comprobar que puedo cambiar la versión de Envíos sin parar el servicio, seguir el despliegue y volver a la versión anterior.
 
-**Qué hago.** Cambio la imagen del Deployment `envios` de `traefik/whoami:v1.10.1` a `v1.10.2` con `kubectl set image`, sigo el despliegue con `kubectl rollout status`, miro los ReplicaSets y el historial, y deshago el cambio con `kubectl rollout undo`.
+Qué hago. Cambio la imagen del Deployment `envios` de `traefik/whoami:v1.10.1` a `v1.10.2` con `kubectl set image`, sigo el despliegue con `kubectl rollout status`, miro los ReplicaSets y el historial, y deshago el cambio con `kubectl rollout undo`.
 
-**Salida.**
+Salida.
 
 ```
 == ANTES ==
@@ -176,10 +176,10 @@ envios-6c5d845897   3         3         3       40m
 envios-fd9bf5666    0         0         0       52s
 ```
 
-**Explicación.** Al cambiar la imagen, el Deployment crea un ReplicaSet nuevo (`fd9bf5666`) para la versión `v1.10.2` y mantiene el antiguo (`6c5d845897`) para la `v1.10.1`. La actualización es progresiva (rolling update): el ReplicaSet nuevo sube Pods de uno en uno mientras el antiguo baja los suyos, así que siempre hay Pods atendiendo. Por eso `rollout status` va informando de cuántas réplicas nuevas hay y de cuántas viejas quedan pendientes de terminar. Al acabar, el ReplicaSet antiguo queda con 0 réplicas pero no se borra, y eso es lo que permite volver atrás. El historial muestra 2 revisiones; la columna `CHANGE-CAUSE` sale vacía porque no anoté el motivo del cambio.
+Explicación. Al cambiar la imagen, el Deployment crea un ReplicaSet nuevo (`fd9bf5666`) para la versión `v1.10.2` y mantiene el antiguo (`6c5d845897`) para la `v1.10.1`. La actualización es progresiva (rolling update): el ReplicaSet nuevo sube Pods de uno en uno mientras el antiguo baja los suyos, así que siempre hay Pods atendiendo. Por eso `rollout status` va informando de cuántas réplicas nuevas hay y de cuántas viejas quedan pendientes de terminar. Al acabar, el ReplicaSet antiguo queda con 0 réplicas pero no se borra, y eso es lo que permite volver atrás. El historial muestra 2 revisiones; la columna `CHANGE-CAUSE` sale vacía porque no anoté el motivo del cambio.
 
 `rollout undo` vuelve a la revisión anterior. No crea un ReplicaSet nuevo: reactiva el antiguo `6c5d845897` (de 0 a 3 réplicas) y retira el de `v1.10.2`. `kubectl` avisa de que `undo` no actualiza la anotación `last-applied-configuration`. En este caso no molesta, porque el YAML del repositorio también declara `v1.10.1`, así que el clúster y el repositorio coinciden.
 
-**Observación.** En el último listado apareció un Pod del ReplicaSet retirado en estado `Error`. Al consultarlo después ya no existía (`NotFound`), así que lo interpreto como un Pod que se estaba apagando. No he investigado por qué se mostró como `Error` en vez de `Completed`.
+Observación. En el último listado apareció un Pod del ReplicaSet retirado en estado `Error`. Al consultarlo después ya no existía (`NotFound`), así que lo interpreto como un Pod que se estaba apagando. No he investigado por qué se mostró como `Error` en vez de `Completed`.
 
-**Resultado.** Implementado y comprobado. La actualización y la vuelta atrás tardaron unos 30 s cada una y el Deployment terminó en `v1.10.1` con 3/3 réplicas.
+Resultado. Implementado y comprobado. La actualización y la vuelta atrás tardaron unos 30 s cada una y el Deployment terminó en `v1.10.1` con 3/3 réplicas.
