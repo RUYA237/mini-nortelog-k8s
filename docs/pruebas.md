@@ -43,3 +43,22 @@ web-854d98bdc5-gpscp   1/1     Running   0          2s
 **Observación.** La petición que hice justo al borrar el Pod devolvió **502** en vez de 200. Lo interpreto como que Traefik aún enviaba tráfico al Pod que se estaba parando. Es una sola petición, así que no puedo medir cuánto dura ese hueco, pero indica que la recuperación es rápida y no es una caída cero. Una mejora posible sería añadir una `readinessProbe` a la web y un retardo de apagado.
 
 **Resultado.** Implementado y comprobado. La autorreparación funciona (unos 2 s).
+
+## Prueba 2: reparto de carga
+
+**Objetivo.** Comprobar que varias peticiones a Envíos las atienden Pods distintos.
+
+**Qué hago.** Hago 30 peticiones a `http://envios.nortelog.localhost:8080`. La imagen whoami responde con su `Hostname`, que es el nombre del Pod, y cuento cuántas veces responde cada uno.
+
+**Salida.**
+
+```
+== 30 PETICIONES A ENVIOS (peticiones atendidas por cada Pod) ==
+     10 Hostname: envios-6c5d845897-6rw9t
+     10 Hostname: envios-6c5d845897-9rw5n
+     10 Hostname: envios-6c5d845897-lvbtw
+```
+
+**Explicación.** Las peticiones entran por Traefik, que las reparte entre los Pods del Service `envios`. Salieron exactamente 10 peticiones por Pod sobre 30, lo que indica un reparto por turnos (round-robin) entre los 3 Pods.
+
+**Resultado.** Implementado y comprobado. Los 3 Pods atienden peticiones por igual.
