@@ -143,8 +143,6 @@ Cuando termina, `make test` comprueba que las tres URLs responden 200:
 - http://envios.nortelog.localhost:8080
 - http://adminer.nortelog.localhost:8080
 
-> [!IMPORTANT]
-> El Secret no está en Git: `make secret` lo crea con `kubectl create secret` a partir de `.env`. Por eso va entre `cluster` y `deploy`.
 
 | Objetivo | Qué hace |
 |---|---|
